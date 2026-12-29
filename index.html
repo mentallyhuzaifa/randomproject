@@ -1,0 +1,1348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Air Strings — Hand-Tracked Musical Instrument</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<style>
+  :root {
+    --bg: #07090f;
+    --panel: rgba(8, 12, 20, 0.82);
+    --border: rgba(255, 255, 255, 0.14);
+    --text: #f3f6fc;
+    --muted: #8b9bb4;
+    --cyan: #5ce1ff;
+    --white-glow: #e9f7ff;
+    --red: #ff3b30;
+    --yellow: #ffd60a;
+    --green: #34c759;
+    --accent: #38bdf8;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  #stage {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 20% 20%, rgba(30, 64, 175, 0.22), transparent 45%),
+      radial-gradient(circle at 80% 80%, rgba(14, 165, 233, 0.18), transparent 45%),
+      #060911;
+    touch-action: none;
+  }
+
+  #video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+    opacity: 0;
+    transition: opacity 0.35s ease;
+    pointer-events: none;
+  }
+
+  #video.active {
+    opacity: 0.92;
+  }
+
+  #canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: crosshair;
+  }
+
+  /* Top Floating Toolbar */
+  .toolbar {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    z-index: 20;
+    pointer-events: none;
+  }
+
+  .pill-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    background: rgba(10, 14, 24, 0.72);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 5px 8px;
+    pointer-events: auto;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: -0.01em;
+    padding: 2px 6px;
+    color: #fff;
+  }
+
+  .brand-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 10px var(--cyan);
+  }
+
+  .brand-dot.live {
+    background: var(--green);
+    box-shadow: 0 0 10px var(--green);
+  }
+
+  button, select {
+    appearance: none;
+    -webkit-appearance: none;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: 8px;
+    padding: 6px 10px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    line-height: 1.2;
+    outline: none;
+  }
+
+  button:hover, select:hover {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+
+  button:active {
+    transform: scale(0.97);
+  }
+
+  button.primary {
+    background: linear-gradient(135deg, #0ea5e9, #2563eb);
+    border-color: rgba(125, 211, 252, 0.45);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  button.primary:hover {
+    filter: brightness(1.1);
+  }
+
+  button.primary.active {
+    background: linear-gradient(135deg, #dc2626, #ea580c);
+    border-color: rgba(252, 165, 165, 0.45);
+  }
+
+  button.toggle-on {
+    background: rgba(56, 189, 248, 0.2);
+    border-color: rgba(56, 189, 248, 0.55);
+    color: #e0f2fe;
+  }
+
+  select {
+    padding-right: 22px;
+    background-image: linear-gradient(45deg, transparent 50%, #94a3b8 50%),
+                      linear-gradient(135deg, #94a3b8 50%, transparent 50%);
+    background-position: calc(100% - 11px) 52%, calc(100% - 7px) 52%;
+    background-size: 4px 4px, 4px 4px;
+    background-repeat: no-repeat;
+  }
+
+  select option {
+    background: #0f172a;
+    color: #f8fafc;
+  }
+
+  /* Helper hint pill */
+  .hint-pill {
+    position: absolute;
+    bottom: 14px;
+    left: 14px;
+    max-width: 360px;
+    background: rgba(8, 12, 20, 0.72);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #cbd5e1;
+    z-index: 15;
+    pointer-events: none;
+  }
+
+  .hint-pill strong {
+    color: #fff;
+  }
+
+  /* Live Tracking Terminal HUD (styled after the video) */
+  .hud {
+    position: absolute;
+    bottom: 14px;
+    right: 14px;
+    width: 318px;
+    max-width: calc(100vw - 28px);
+    background: rgba(5, 7, 11, 0.88);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 10.5px;
+    color: #d8e2f0;
+    z-index: 18;
+    overflow: hidden;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+
+  .hud.hidden {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(10px);
+  }
+
+  .hud-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .hud-meta {
+    color: #94a3b8;
+    font-weight: 400;
+    font-size: 10px;
+  }
+
+  .hud-stats {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    color: #e2e8f0;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .hud-stats span b {
+    color: var(--yellow);
+    font-weight: 600;
+  }
+
+  .hud-logs {
+    display: grid;
+    grid-template-columns: 1.25fr 0.95fr;
+    gap: 8px;
+    padding: 6px 10px 8px;
+    height: 112px;
+    overflow: hidden;
+  }
+
+  .log-col {
+    display: flex;
+    flex-direction: column;
+    gap: 2.5px;
+    overflow: hidden;
+  }
+
+  .log-line {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.3;
+    font-size: 9.8px;
+    color: #cbd5e1;
+  }
+
+  .log-line.event { color: #fde68a; }
+  .log-line.pluck { color: #7dd3fc; }
+  .log-line.note { color: #86efac; }
+  .log-line.dim { color: #64748b; }
+
+  /* Toast notification */
+  .toast {
+    position: absolute;
+    top: 66px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-8px);
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: #f8fafc;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 8px 14px;
+    border-radius: 10px;
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.22s ease;
+    z-index: 30;
+    max-width: 90vw;
+    text-align: center;
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  @media (max-width: 680px) {
+    .toolbar {
+      top: 8px;
+      left: 8px;
+      right: 8px;
+    }
+    .pill-group {
+      padding: 4px 6px;
+      gap: 4px;
+    }
+    button, select {
+      font-size: 11px;
+      padding: 5px 8px;
+    }
+    .hint-pill {
+      display: none;
+    }
+    .hud {
+      width: calc(100vw - 16px);
+      right: 8px;
+      bottom: 8px;
+    }
+    .hud-logs {
+      height: 86px;
+    }
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="canvas"></canvas>
+
+  <div class="toolbar">
+    <div class="pill-group">
+      <div class="brand">
+        <span class="brand-dot" id="statusDot"></span>
+        Air Strings
+      </div>
+      <button id="camBtn" class="primary">Start Camera</button>
+      <select id="modeSelect" title="Tracking Mode">
+        <option value="multi">Multi-String (Pinch Lock)</option>
+        <option value="pair">Finger Pairs (2 Hands)</option>
+        <option value="single">Single Elastic String</option>
+      </select>
+    </div>
+
+    <div class="pill-group">
+      <select id="scaleSelect" title="Musical Scale">
+        <option value="pentatonic">Pentatonic</option>
+        <option value="major">C Major</option>
+        <option value="minor">A Minor</option>
+        <option value="chromatic">Chromatic</option>
+      </select>
+      <select id="soundSelect" title="Instrument Sound">
+        <option value="harp">Harp</option>
+        <option value="guitar">Pluck Guitar</option>
+        <option value="synth">Neon Synth</option>
+      </select>
+      <button id="addStrBtn" title="Add String (Demo)">+ String</button>
+      <button id="clearBtn" title="Clear Strings">Clear</button>
+      <button id="muteBtn" title="Toggle Sound">Sound On</button>
+      <button id="hudBtn" class="toggle-on" title="Toggle Tracking Terminal">HUD</button>
+    </div>
+  </div>
+
+  <div class="hint-pill" id="hintPill">
+    <strong>Demo Mode:</strong> Swipe mouse/finger across strings to pluck. Drag white endpoints to change pitch & length. Double-click to spawn a string. Click <strong>Start Camera</strong> for real-time MediaPipe hand tracking!
+  </div>
+
+  <div class="hud" id="hud">
+    <div class="hud-header">
+      <span>Live tracking</span>
+      <span class="hud-meta" id="hudMeta">60 FPS · 00:00</span>
+    </div>
+    <div class="hud-stats">
+      <span>hands <b id="statHands">0</b></span>
+      <span>points <b id="statPoints">0</b></span>
+      <span>strings <b id="statStrings">3</b></span>
+      <span id="statMode">demo</span>
+    </div>
+    <div class="hud-logs">
+      <div class="log-col" id="leftLogs"></div>
+      <div class="log-col" id="rightLogs"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+(() => {
+  // ---- DOM Elements ----
+  const stage = document.getElementById('stage');
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+
+  const camBtn = document.getElementById('camBtn');
+  const modeSelect = document.getElementById('modeSelect');
+  const scaleSelect = document.getElementById('scaleSelect');
+  const soundSelect = document.getElementById('soundSelect');
+  const addStrBtn = document.getElementById('addStrBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const hudBtn = document.getElementById('hudBtn');
+  const hud = document.getElementById('hud');
+  const hintPill = document.getElementById('hintPill');
+  const statusDot = document.getElementById('statusDot');
+  const toastEl = document.getElementById('toast');
+
+  const hudMeta = document.getElementById('hudMeta');
+  const statHands = document.getElementById('statHands');
+  const statPoints = document.getElementById('statPoints');
+  const statStrings = document.getElementById('statStrings');
+  const statMode = document.getElementById('statMode');
+  const leftLogs = document.getElementById('leftLogs');
+  const rightLogs = document.getElementById('rightLogs');
+
+  // ---- Responsive Canvas ----
+  let width = window.innerWidth;
+  let height = window.innerHeight;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  function resize() {
+    width = stage.clientWidth;
+    height = stage.clientHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Keep demo strings nicely framed on resize
+    if (!cameraActive && demoStrings.length > 0) {
+      demoStrings.forEach(s => {
+        s.ax = Math.max(40, Math.min(width - 40, s.ax));
+        s.ay = Math.max(90, Math.min(height - 90, s.ay));
+        s.bx = Math.max(40, Math.min(width - 40, s.bx));
+        s.by = Math.max(90, Math.min(height - 90, s.by));
+      });
+    }
+  }
+  window.addEventListener('resize', resize);
+
+  // ---- Toast ----
+  let toastTimer = null;
+  function showToast(msg, ms = 2600) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
+  }
+
+  // ---- Terminal Logs ----
+  const eventLog = [];
+  const noteLog = [];
+  function logEvent(text, cls = '') {
+    eventLog.unshift({ text, cls });
+    if (eventLog.length > 9) eventLog.pop();
+    leftLogs.innerHTML = eventLog
+      .map(item => `<div class="log-line ${item.cls}">- ${item.text}</div>`)
+      .join('');
+  }
+  function logNote(text, cls = 'note') {
+    noteLog.unshift({ text, cls });
+    if (noteLog.length > 9) noteLog.pop();
+    rightLogs.innerHTML = noteLog
+      .map(item => `<div class="log-line ${item.cls}">&gt; ${item.text}</div>`)
+      .join('');
+  }
+
+  // ---- Musical Scales & Pitch Mapping ----
+  const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const SCALES = {
+    pentatonic: [48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84],
+    major:      [48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84],
+    minor:      [45, 47, 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81],
+    chromatic:  Array.from({ length: 37 }, (_, i) => 48 + i)
+  };
+
+  function midiToFreq(midi) {
+    return 440 * Math.pow(2, (midi - 69) / 12);
+  }
+
+  function midiToLabel(midi) {
+    const name = NOTE_NAMES[midi % 12];
+    const octave = Math.floor(midi / 12) - 1;
+    return `${name}=${octave}`;
+  }
+
+  function lengthToMidi(len) {
+    const scale = SCALES[scaleSelect.value] || SCALES.pentatonic;
+    const minLen = 70;
+    const maxLen = Math.max(420, width * 0.72);
+    const t = Math.max(0, Math.min(1, (len - minLen) / (maxLen - minLen)));
+    // Shorter string => higher pitch (inverted t)
+    const idx = Math.round((1 - t) * (scale.length - 1));
+    return scale[Math.max(0, Math.min(scale.length - 1, idx))];
+  }
+
+  // ---- Web Audio Synthesizer (Zero External Audio Files) ----
+  let audioCtx = null;
+  let reverbNode = null;
+  let masterGain = null;
+  let muted = false;
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = muted ? 0 : 0.75;
+
+      // Subtle procedural reverb tail
+      reverbNode = audioCtx.createConvolver();
+      const length = Math.floor(audioCtx.sampleRate * 1.4);
+      const impulse = audioCtx.createBuffer(2, length, audioCtx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = impulse.getChannelData(ch);
+        for (let i = 0; i < length; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2.8);
+        }
+      }
+      reverbNode.buffer = impulse;
+
+      const reverbGain = audioCtx.createGain();
+      reverbGain.gain.value = 0.24;
+
+      masterGain.connect(audioCtx.destination);
+      masterGain.connect(reverbNode);
+      reverbNode.connect(reverbGain);
+      reverbGain.connect(audioCtx.destination);
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+  }
+
+  function playPluck(freq, velocity = 0.8) {
+    if (muted) return;
+    ensureAudio();
+    if (!audioCtx || audioCtx.state !== 'running') return;
+
+    const now = audioCtx.currentTime;
+    const v = Math.max(0.25, Math.min(1, velocity));
+    const type = soundSelect.value;
+
+    if (type === 'guitar') {
+      // Karplus-Strong plucked string synthesis
+      const duration = 1.9;
+      const sampleRate = audioCtx.sampleRate;
+      const buf = audioCtx.createBuffer(1, Math.floor(sampleRate * duration), sampleRate);
+      const out = buf.getChannelData(0);
+      const period = Math.max(2, Math.floor(sampleRate / freq));
+      const ring = new Float32Array(period);
+      for (let i = 0; i < period; i++) {
+        ring[i] = (Math.random() * 2 - 1) * v;
+      }
+      let idx = 0;
+      const damping = 0.996;
+      for (let i = 0; i < out.length; i++) {
+        const curr = ring[idx];
+        const next = ring[(idx + 1) % period];
+        out[i] = curr;
+        ring[idx] = (curr + next) * 0.5 * damping;
+        idx = (idx + 1) % period;
+      }
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.65 * v, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      src.connect(g);
+      g.connect(masterGain);
+      src.start(now);
+      return;
+    }
+
+    if (type === 'synth') {
+      const osc1 = audioCtx.createOscillator();
+      const osc2 = audioCtx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc2.type = 'triangle';
+      osc1.frequency.setValueAtTime(freq, now);
+      osc2.frequency.setValueAtTime(freq * 1.004, now);
+
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(freq * 8, now);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(220, freq * 1.4), now + 0.65);
+      filter.Q.value = 3.5;
+
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.32 * v, now + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 1.35);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(g);
+      g.connect(masterGain);
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 1.4);
+      osc2.stop(now + 1.4);
+      return;
+    }
+
+    // Default: Warm crystalline Harp
+    const osc = audioCtx.createOscillator();
+    const overtone = audioCtx.createOscillator();
+    osc.type = 'triangle';
+    overtone.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    overtone.frequency.setValueAtTime(freq * 2, now);
+
+    const g1 = audioCtx.createGain();
+    g1.gain.setValueAtTime(0.001, now);
+    g1.gain.linearRampToValueAtTime(0.4 * v, now + 0.008);
+    g1.gain.exponentialRampToValueAtTime(0.0008, now + 1.9);
+
+    const g2 = audioCtx.createGain();
+    g2.gain.setValueAtTime(0.001, now);
+    g2.gain.linearRampToValueAtTime(0.14 * v, now + 0.006);
+    g2.gain.exponentialRampToValueAtTime(0.0008, now + 0.75);
+
+    osc.connect(g1);
+    overtone.connect(g2);
+    g1.connect(masterGain);
+    g2.connect(masterGain);
+    osc.start(now);
+    overtone.start(now);
+    osc.stop(now + 2.0);
+    overtone.stop(now + 0.8);
+  }
+
+  // ---- Spark Particles ----
+  const particles = [];
+  function spawnSparks(x, y, nx, ny, count = 18, color = '#7dd3fc') {
+    for (let i = 0; i < count; i++) {
+      const spread = (Math.random() - 0.5) * 2.4;
+      const speed = 1.2 + Math.random() * 4.5;
+      const side = Math.random() > 0.5 ? 1 : -1;
+      particles.push({
+        x, y,
+        vx: (nx * side + spread * 0.6) * speed,
+        vy: (ny * side + spread * 0.6) * speed,
+        life: 1,
+        decay: 0.022 + Math.random() * 0.032,
+        size: 1.5 + Math.random() * 2.5,
+        color: Math.random() > 0.45 ? '#ffffff' : color
+      });
+    }
+  }
+
+  // ---- Geometry & Intersection ----
+  function segmentsIntersect(p1x, p1y, p2x, p2y, q1x, q1y, q2x, q2y) {
+    const ccw = (ax, ay, bx, by, cx, cy) => (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
+    if (ccw(p1x, p1y, q1x, q1y, q2x, q2y) === ccw(p2x, p2y, q1x, q1y, q2x, q2y)) return null;
+    if (ccw(p1x, p1y, p2x, p2y, q1x, q1y) === ccw(p1x, p1y, p2x, p2y, q2x, q2y)) return null;
+
+    const dx1 = p2x - p1x, dy1 = p2y - p1y;
+    const dx2 = q2x - q1x, dy2 = q2y - q1y;
+    const denom = dx1 * dy2 - dy1 * dx2;
+    if (Math.abs(denom) < 1e-6) return null;
+    const t = ((q1x - p1x) * dy2 - (q1y - p1y) * dx2) / denom;
+    return { x: p1x + t * dx1, y: p1y + t * dy1, t };
+  }
+
+  function createStringObj(ax, ay, bx, by, id = null) {
+    return {
+      id: id ?? Math.random().toString(36).slice(2, 7),
+      ax, ay, bx, by,
+      amp: 0,
+      phase: 0,
+      pluckT: 0.5,
+      glow: 0,
+      lastPluck: 0,
+      noteLabel: ''
+    };
+  }
+
+  function triggerPluck(s, hitX, hitY, hitT, speed = 12, sourceLabel = 'pluck') {
+    const now = performance.now();
+    if (now - s.lastPluck < 95) return;
+    s.lastPluck = now;
+
+    const dx = s.bx - s.ax;
+    const dy = s.by - s.ay;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+
+    const midi = lengthToMidi(len);
+    const freq = midiToFreq(midi);
+    const label = midiToLabel(midi);
+    s.noteLabel = label;
+
+    const energy = Math.max(0.35, Math.min(1.0, speed / 22));
+    s.amp = Math.max(s.amp, 12 + energy * 24);
+    s.phase = 0;
+    s.pluckT = Math.max(0.15, Math.min(0.85, hitT));
+    s.glow = 1.0;
+
+    playPluck(freq, energy);
+    spawnSparks(hitX, hitY, nx, ny, 16 + Math.round(energy * 14), '#5ce1ff');
+    logEvent(`${sourceLabel} ${Math.round(freq)}Hz`, 'pluck');
+    logNote(`play ${label.replace('=', '-')}`, 'note');
+  }
+
+  // ---- Demo Strings ----
+  let demoStrings = [];
+  function initDemoStrings() {
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const half1 = Math.min(width * 0.28, 220);
+    const half2 = Math.min(width * 0.22, 175);
+    const half3 = Math.min(width * 0.16, 130);
+    demoStrings = [
+      createStringObj(cx - half1, cy - 78, cx + half1, cy - 78, 's1'),
+      createStringObj(cx - half2, cy,      cx + half2, cy,      's2'),
+      createStringObj(cx - half3, cy + 78, cx + half3, cy + 78, 's3'),
+    ];
+    logEvent('demo strings ready', 'event');
+    logNote('swipe to pluck', 'dim');
+  }
+
+  // ---- MediaPipe Hands State ----
+  let cameraActive = false;
+  let videoStream = null;
+  let handsModel = null;
+  let isProcessingFrame = false;
+  let latestHands = [];
+  let handPrevTips = {}; // key: "handIdx_tipIdx" -> {x,y}
+  let pinnedStrings = []; // locked strings created via pinch
+  let liveStrings = [];   // dynamically stretched strings between hands
+  let activePinchState = { wasBothPinching: false };
+  let startTime = performance.now();
+
+  const HAND_CONNECTIONS = [
+    [0,1],[1,2],[2,3],[3,4],
+    [0,5],[5,6],[6,7],[7,8],
+    [5,9],[9,10],[10,11],[11,12],
+    [9,13],[13,14],[14,15],[15,16],
+    [13,17],[17,18],[18,19],[19,20],
+    [0,17]
+  ];
+  const FINGER_TIPS = [4, 8, 12, 16, 20];
+
+  function toCanvasCoords(lm) {
+    // Mirror horizontally to match mirrored webcam view
+    let vx = 1 - lm.x;
+    let vy = lm.y;
+    const vW = video.videoWidth || 1280;
+    const vH = video.videoHeight || 720;
+    const videoAspect = vW / vH;
+    const canvasAspect = width / height;
+    let sx = width, sy = height, ox = 0, oy = 0;
+    if (canvasAspect > videoAspect) {
+      sy = width / videoAspect;
+      oy = (height - sy) * 0.5;
+    } else {
+      sx = height * videoAspect;
+      ox = (width - sx) * 0.5;
+    }
+    return { x: ox + vx * sx, y: oy + vy * sy };
+  }
+
+  function isPinching(pts) {
+    const thumb = pts[4];
+    const index = pts[8];
+    const d = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+    const palmScale = Math.hypot(pts[0].x - pts[9].x, pts[0].y - pts[9].y) || 80;
+    return { active: d < palmScale * 0.42, ratio: d / palmScale, mid: { x: (thumb.x + index.x) * 0.5, y: (thumb.y + index.y) * 0.5 } };
+  }
+
+  function onHandResults(results) {
+    latestHands = results.multiHandLandmarks || [];
+    if (!cameraActive) return;
+
+    const handPts = latestHands.map(lms => lms.map(toCanvasCoords));
+    const mode = modeSelect.value;
+
+    // Build active live strings based on selected mode
+    if (handPts.length >= 2) {
+      // Sort left-to-right for stable pairing
+      const sorted = [...handPts].sort((a, b) => a[0].x - b[0].x);
+      const L = sorted[0];
+      const R = sorted[1];
+
+      if (mode === 'single') {
+        const pL = isPinching(L);
+        const pR = isPinching(R);
+        const a = pL.active ? pL.mid : L[8];
+        const b = pR.active ? pR.mid : R[8];
+        if (!liveStrings[0]) liveStrings = [createStringObj(a.x, a.y, b.x, b.y, 'live0')];
+        else { liveStrings[0].ax = a.x; liveStrings[0].ay = a.y; liveStrings[0].bx = b.x; liveStrings[0].by = b.y; }
+      } else if (mode === 'pair') {
+        const pairs = [8, 12, 16, 20];
+        const nextLive = [];
+        pairs.forEach((tipIdx, i) => {
+          const existing = liveStrings[i];
+          const s = existing || createStringObj(L[tipIdx].x, L[tipIdx].y, R[tipIdx].x, R[tipIdx].y, `pair${i}`);
+          s.ax = L[tipIdx].x; s.ay = L[tipIdx].y;
+          s.bx = R[tipIdx].x; s.by = R[tipIdx].y;
+          nextLive.push(s);
+        });
+        liveStrings = nextLive;
+      } else {
+        // Multi-string pinch lock: preview elastic string while pinching both hands, lock on release
+        const pL = isPinching(L);
+        const pR = isPinching(R);
+        if (pL.active && pR.active) {
+          if (!liveStrings[0]) {
+            liveStrings = [createStringObj(pL.mid.x, pL.mid.y, pR.mid.x, pR.mid.y, 'preview')];
+            logEvent('pinch stretch', 'event');
+          } else {
+            liveStrings[0].ax = pL.mid.x; liveStrings[0].ay = pL.mid.y;
+            liveStrings[0].bx = pR.mid.x; liveStrings[0].by = pR.mid.y;
+          }
+          activePinchState.wasBothPinching = true;
+        } else {
+          if (activePinchState.wasBothPinching && liveStrings[0]) {
+            const s = liveStrings[0];
+            const len = Math.hypot(s.bx - s.ax, s.by - s.ay);
+            if (len > 55) {
+              pinnedStrings.push(createStringObj(s.ax, s.ay, s.bx, s.by));
+              if (pinnedStrings.length > 7) pinnedStrings.shift();
+              logEvent(`pinch -> string #${pinnedStrings.length}`, 'event');
+              logNote(`locked ${midiToLabel(lengthToMidi(len)).replace('=', '-')}`, 'note');
+            }
+          }
+          activePinchState.wasBothPinching = false;
+          liveStrings = [];
+        }
+      }
+    } else {
+      liveStrings = [];
+      activePinchState.wasBothPinching = false;
+    }
+
+    // Check finger tips crossing any visible string to pluck
+    const allStrings = [...pinnedStrings, ...liveStrings];
+    handPts.forEach((pts, hIdx) => {
+      FINGER_TIPS.forEach(tipIdx => {
+        const key = `${hIdx}_${tipIdx}`;
+        const cur = pts[tipIdx];
+        const prev = handPrevTips[key];
+        if (prev) {
+          const speed = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+          if (speed > 4.5) {
+            allStrings.forEach(s => {
+              // Avoid plucking the string anchored at the exact same finger tip in pair/single mode
+              if (s.id === `pair${[8,12,16,20].indexOf(tipIdx)}`) return;
+              const hit = segmentsIntersect(prev.x, prev.y, cur.x, cur.y, s.ax, s.ay, s.bx, s.by);
+              if (hit && hit.t > 0.04 && hit.t < 0.96) {
+                triggerPluck(s, hit.x, hit.y, hit.t, speed, 'finger pluck');
+              }
+            });
+          }
+        }
+        handPrevTips[key] = { x: cur.x, y: cur.y };
+      });
+    });
+
+    // Clear stale hand tips if hand count drops
+    if (handPts.length === 0) handPrevTips = {};
+  }
+
+  async function initCamera() {
+    ensureAudio();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast('Camera API unavailable in this browser. Enjoy Demo Mode!', 3200);
+      logEvent('camera unavailable', 'dim');
+      return;
+    }
+    if (typeof Hands === 'undefined') {
+      showToast('MediaPipe Hands CDN failed to load. Check internet connection.', 3400);
+      logEvent('mediapipe load err', 'dim');
+      return;
+    }
+
+    try {
+      camBtn.textContent = 'Starting...';
+      camBtn.disabled = true;
+      logEvent('requesting camera...', 'event');
+
+      videoStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+        audio: false
+      });
+      video.srcObject = videoStream;
+      await video.play();
+      video.classList.add('active');
+
+      if (!handsModel) {
+        handsModel = new Hands({
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`
+        });
+        handsModel.setOptions({
+          maxNumHands: 2,
+          modelComplexity: 1,
+          minDetectionConfidence: 0.65,
+          minTrackingConfidence: 0.6
+        });
+        handsModel.onResults(onHandResults);
+      }
+
+      cameraActive = true;
+      pinnedStrings = [];
+      liveStrings = [];
+      camBtn.textContent = 'Stop Camera';
+      camBtn.classList.add('active');
+      camBtn.disabled = false;
+      statusDot.classList.add('live');
+      statMode.textContent = 'cam';
+      hintPill.innerHTML = '<strong>Camera Live:</strong> Show both hands! Pinch thumb + index on both hands to stretch & release to lock a string, then swipe fingers across to pluck.';
+      logEvent('hands tracking ON', 'note');
+      logNote('ready to play', 'note');
+      processVideoLoop();
+    } catch (err) {
+      camBtn.textContent = 'Start Camera';
+      camBtn.disabled = false;
+      cameraActive = false;
+      video.classList.remove('active');
+      showToast('Camera blocked or unavailable — using interactive Demo Mode!', 3200);
+      logEvent('cam permission denied', 'dim');
+    }
+  }
+
+  function stopCamera() {
+    cameraActive = false;
+    latestHands = [];
+    liveStrings = [];
+    if (videoStream) {
+      videoStream.getTracks().forEach(t => t.stop());
+      videoStream = null;
+    }
+    video.srcObject = null;
+    video.classList.remove('active');
+    camBtn.textContent = 'Start Camera';
+    camBtn.classList.remove('active');
+    statusDot.classList.remove('live');
+    statMode.textContent = 'demo';
+    hintPill.innerHTML = '<strong>Demo Mode:</strong> Swipe mouse/finger across strings to pluck. Drag white endpoints to change pitch & length. Double-click to spawn a string.';
+    logEvent('camera stopped', 'dim');
+  }
+
+  async function processVideoLoop() {
+    if (!cameraActive) return;
+    if (video.readyState >= 2 && !isProcessingFrame && handsModel) {
+      isProcessingFrame = true;
+      try {
+        await handsModel.send({ image: video });
+      } catch (e) {
+        // Ignore transient send errors
+      }
+      isProcessingFrame = false;
+    }
+    requestAnimationFrame(processVideoLoop);
+  }
+
+  // ---- Mouse / Touch Interaction (Demo Mode + Manual Plucking) ----
+  let pointerPrev = null;
+  let draggingAnchor = null; // { stringObj, end: 'a' | 'b' }
+
+  function getActiveStrings() {
+    return cameraActive ? [...pinnedStrings, ...liveStrings] : demoStrings;
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    ensureAudio();
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    pointerPrev = { x, y };
+
+    // Check if grabbing an endpoint anchor
+    const strings = getActiveStrings();
+    for (const s of strings) {
+      if (Math.hypot(x - s.ax, y - s.ay) < 20) {
+        draggingAnchor = { s, end: 'a' };
+        logEvent('anchor grab L', 'event');
+        return;
+      }
+      if (Math.hypot(x - s.bx, y - s.by) < 20) {
+        draggingAnchor = { s, end: 'b' };
+        logEvent('anchor grab R', 'event');
+        return;
+      }
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (draggingAnchor) {
+      if (draggingAnchor.end === 'a') {
+        draggingAnchor.s.ax = x;
+        draggingAnchor.s.ay = y;
+      } else {
+        draggingAnchor.s.bx = x;
+        draggingAnchor.s.by = y;
+      }
+      pointerPrev = { x, y };
+      return;
+    }
+
+    if (pointerPrev) {
+      const speed = Math.hypot(x - pointerPrev.x, y - pointerPrev.y);
+      if (speed > 2) {
+        const strings = getActiveStrings();
+        strings.forEach(s => {
+          const hit = segmentsIntersect(pointerPrev.x, pointerPrev.y, x, y, s.ax, s.ay, s.bx, s.by);
+          if (hit) {
+            triggerPluck(s, hit.x, hit.y, hit.t, speed * 1.4, 'pluck');
+          }
+        });
+      }
+    }
+    pointerPrev = { x, y };
+  });
+
+  window.addEventListener('pointerup', () => {
+    draggingAnchor = null;
+    pointerPrev = null;
+  });
+
+  canvas.addEventListener('dblclick', (e) => {
+    if (cameraActive) return;
+    ensureAudio();
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const half = Math.min(width * 0.22, 160);
+    const s = createStringObj(
+      Math.max(40, x - half), y,
+      Math.min(width - 40, x + half), y
+    );
+    demoStrings.push(s);
+    if (demoStrings.length > 8) demoStrings.shift();
+    logEvent('spawn string', 'event');
+    logNote(midiToLabel(lengthToMidi(half * 2)).replace('=', '-'), 'note');
+  });
+
+  // ---- UI Controls ----
+  camBtn.addEventListener('click', () => {
+    if (cameraActive) stopCamera();
+    else initCamera();
+  });
+
+  addStrBtn.addEventListener('click', () => {
+    ensureAudio();
+    const targetArr = cameraActive ? pinnedStrings : demoStrings;
+    const y = Math.max(110, Math.min(height - 130, height * (0.28 + Math.random() * 0.44)));
+    const half = Math.min(width * 0.24, 90 + Math.random() * 140);
+    const cx = width * 0.5;
+    targetArr.push(createStringObj(cx - half, y, cx + half, y));
+    if (targetArr.length > 8) targetArr.shift();
+    logEvent('added string', 'event');
+  });
+
+  clearBtn.addEventListener('click', () => {
+    if (cameraActive) {
+      pinnedStrings = [];
+      liveStrings = [];
+    } else {
+      demoStrings = [];
+    }
+    logEvent('cleared strings', 'dim');
+  });
+
+  muteBtn.addEventListener('click', () => {
+    muted = !muted;
+    if (masterGain) masterGain.gain.value = muted ? 0 : 0.75;
+    muteBtn.textContent = muted ? 'Muted' : 'Sound On';
+    muteBtn.classList.toggle('toggle-on', !muted);
+  });
+
+  hudBtn.addEventListener('click', () => {
+    hud.classList.toggle('hidden');
+    hudBtn.classList.toggle('toggle-on', !hud.classList.contains('hidden'));
+  });
+
+  modeSelect.addEventListener('change', () => {
+    liveStrings = [];
+    logEvent(`mode -> ${modeSelect.value}`, 'event');
+  });
+
+  scaleSelect.addEventListener('change', () => {
+    logEvent(`scale -> ${scaleSelect.value}`, 'event');
+  });
+
+  soundSelect.addEventListener('change', () => {
+    ensureAudio();
+    logEvent(`synth -> ${soundSelect.value}`, 'event');
+  });
+
+  // ---- Render Loop ----
+  let frameCount = 0;
+  let lastFpsCheck = performance.now();
+  let fps = 60;
+
+  function drawGridBackground() {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+    ctx.lineWidth = 1;
+    const step = 48;
+    for (let x = 0; x < width; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+    }
+    for (let y = 0; y < height; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawHandSkeleton(pts) {
+    // Glowing red/orange bones matching the video aesthetic
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#ff3b30';
+    ctx.lineWidth = 2.4;
+    ctx.shadowColor = 'rgba(255, 59, 48, 0.55)';
+    ctx.shadowBlur = 8;
+
+    HAND_CONNECTIONS.forEach(([i, j]) => {
+      const a = pts[i], b = pts[j];
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    });
+
+    // Yellow landmark points
+    ctx.shadowBlur = 0;
+    pts.forEach((p, idx) => {
+      const isTip = FINGER_TIPS.includes(idx);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, isTip ? 4.8 : 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = isTip ? '#ffe600' : '#ffd60a';
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+      ctx.stroke();
+    });
+
+    // Pinch ring feedback
+    const p = isPinching(pts);
+    if (p.active) {
+      ctx.beginPath();
+      ctx.arc(p.mid.x, p.mid.y, 13, 0, Math.PI * 2);
+      ctx.strokeStyle = '#5ce1ff';
+      ctx.lineWidth = 2;
+      ctx.shadowColor = '#5ce1ff';
+      ctx.shadowBlur = 12;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawString(s) {
+    const dx = s.bx - s.ax;
+    const dy = s.by - s.ay;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const note = midiToLabel(lengthToMidi(len));
+    s.noteLabel = note;
+
+    // Vibrate string physics
+    if (s.amp > 0.15) {
+      s.phase += 0.65;
+      s.amp *= 0.945;
+    } else {
+      s.amp = 0;
+    }
+    s.glow *= 0.93;
+
+    const segments = 32;
+    const vib = Math.sin(s.phase) * s.amp;
+
+    ctx.save();
+    // Outer electric cyan glow
+    ctx.strokeStyle = s.glow > 0.08
+      ? `rgba(125, 211, 252, ${0.42 + s.glow * 0.55})`
+      : 'rgba(125, 211, 252, 0.32)';
+    ctx.lineWidth = 6 + s.glow * 6;
+    ctx.shadowColor = '#5ce1ff';
+    ctx.shadowBlur = 14 + s.glow * 18;
+    ctx.beginPath();
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const envelope = Math.sin(Math.PI * t);
+      const px = s.ax + dx * t + nx * vib * envelope;
+      const py = s.ay + dy * t + ny * vib * envelope;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // Inner bright white core
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.9 + s.glow * 1.4;
+    ctx.shadowBlur = 6;
+    ctx.stroke();
+
+    // String endpoint anchors
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = '#ffffff';
+    [ [s.ax, s.ay], [s.bx, s.by] ].forEach(([ex, ey]) => {
+      ctx.beginPath();
+      ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#5ce1ff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    });
+
+    // Floating note badge above midpoint (matches video: A=5, E=4, etc.)
+    const mx = (s.ax + s.bx) * 0.5;
+    const my = (s.ay + s.by) * 0.5 - 14 - Math.min(18, Math.abs(vib) * 0.45);
+    ctx.shadowBlur = 6;
+    ctx.shadowColor = 'rgba(0,0,0,0.85)';
+    ctx.font = '600 12px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = s.glow > 0.2 ? '#7dd3fc' : 'rgba(255,255,255,0.88)';
+    ctx.fillText(note, mx, my);
+    ctx.restore();
+  }
+
+  function updateAndDrawParticles() {
+    ctx.save();
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vx *= 0.96;
+      p.vy *= 0.96;
+      p.life -= p.decay;
+      if (p.life <= 0) {
+        particles.splice(i, 1);
+        continue;
+      }
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function formatElapsed(ms) {
+    const total = Math.floor(ms / 1000);
+    const m = String(Math.floor(total / 60)).padStart(2, '0');
+    const s = String(total % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, width, height);
+
+    if (!cameraActive) {
+      drawGridBackground();
+    }
+
+    // Draw strings
+    const strings = getActiveStrings();
+    strings.forEach(drawString);
+
+    // Draw MediaPipe hand skeletons
+    if (cameraActive && latestHands.length > 0) {
+      latestHands.forEach(lms => drawHandSkeleton(lms.map(toCanvasCoords)));
+    }
+
+    // Draw spark particles
+    updateAndDrawParticles();
+
+    // Update HUD stats
+    frameCount++;
+    const now = performance.now();
+    if (now - lastFpsCheck >= 500) {
+      fps = Math.round((frameCount * 1000) / (now - lastFpsCheck));
+      frameCount = 0;
+      lastFpsCheck = now;
+      hudMeta.textContent = `${fps} FPS · ${formatElapsed(now - startTime)}`;
+    }
+    statHands.textContent = cameraActive ? latestHands.length : 0;
+    statPoints.textContent = cameraActive ? latestHands.length * 21 : 0;
+    statStrings.textContent = strings.length;
+
+    requestAnimationFrame(render);
+  }
+
+  // ---- Boot ----
+  window.addEventListener('load', () => {
+    resize();
+    initDemoStrings();
+    requestAnimationFrame(render);
+  });
+})();
+</script>
+</body>
+</html>
